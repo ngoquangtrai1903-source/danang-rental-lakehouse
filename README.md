@@ -94,6 +94,20 @@ python main.py --step warehouse
 python main.py --step export
 ```
 
+### Tự động cào hằng ngày bằng GitHub Actions
+
+Workflow `.github/workflows/daily-scrape-r2.yml` chạy riêng `python main.py --step scrape` mỗi ngày lúc 02:00 giờ Việt Nam (19:00 UTC ngày trước đó). Có thể chạy thử thủ công tại **Actions → Daily scrape to R2 → Run workflow**.
+
+Trước khi chạy, vào **Settings → Secrets and variables → Actions** và thêm các repository secrets:
+
+- `POSTGRES_DSN`
+- `R2_ENDPOINT_URL`
+- `R2_BUCKET_NAME`
+- `R2_ACCESS_KEY_ID`
+- `R2_SECRET_ACCESS_KEY`
+
+`R2_REGION` được đặt là `auto` trong workflow. Workflow theo lịch chỉ chạy khi file đã có trên default branch và GitHub Actions được bật. GitHub-hosted runner phải kết nối được tới PostgreSQL và R2; `localhost` hoặc database chỉ truy cập trong mạng riêng sẽ không dùng được. Không mở PostgreSQL công khai nếu chưa có biện pháp kiểm soát truy cập phù hợp. Lịch dùng UTC và GitHub có thể bắt đầu workflow trễ hơn giờ đã đặt.
+
 Mặc định, bước `warehouse` loại các dòng có `size_m2 = 0`. Để thay vào đó điền size bằng KNN riêng theo category, chạy:
 
 ```powershell
