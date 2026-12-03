@@ -1,6 +1,14 @@
-# Da Nang Rental Data Pipeline
+# RentIQ — Da Nang Rental Data Platform
 
-Dự án thu thập tin thuê phòng/căn hộ tại Đà Nẵng, xử lý và bổ sung dữ liệu địa lý, sau đó nạp dữ liệu curated vào PostgreSQL. Bronze được lưu bất biến trên Cloudflare R2; pipeline hiện tại không dùng SQL Server.
+## Tổng quan nhanh
+
+**RentIQ** là nền tảng phân tích thị trường và hỗ trợ quyết định đầu tư bất động sản cho thuê tại Đà Nẵng. Website đang triển khai tại [frontend-rental-analysis.vercel.app](https://frontend-rental-analysis.vercel.app/) cung cấp dashboard tương tác và chức năng dự đoán giá thuê; Dynamic Query Engine ở front-end hỗ trợ khám phá dữ liệu phản hồi theo truy vấn.
+
+Repository này tập trung vào **pipeline dữ liệu ETL**: thu thập tin thuê phòng/căn hộ từ Nhà Tốt, Phongtro123 và Phongtro.vn; lưu payload nguồn vào Cloudflare R2; chuẩn hóa và bổ sung dữ liệu địa lý; sau đó nạp dữ liệu curated vào PostgreSQL. Website RentIQ dùng dữ liệu Gold trên Supabase/PostgreSQL; mã nguồn giao diện triển khai riêng, không nằm trong repository ETL này.
+
+Đầu ra chính là bảng `gold.rental_room` trên Supabase/PostgreSQL và file CSV `data/final/rental_room.csv`. Gold là current-state, không lưu lịch sử thay đổi giá. Pipeline trong repository này không bao gồm bước huấn luyện model; chức năng dự đoán giá được cung cấp trên website RentIQ.
+
+Muốn hiểu các bước ETL chi tiết, xem [DATA_PIPELINE.md](./DATA_PIPELINE.md). Tài liệu migration và kế hoạch SQL Server cũ được đánh dấu là tài liệu tham khảo/lịch sử ở [MIGRATION_PLAN_R2_POSTGRES.md](./MIGRATION_PLAN_R2_POSTGRES.md) và [DATA_LAKE_WAREHOUSE_IMPLEMENTATION_PLAN.md](./DATA_LAKE_WAREHOUSE_IMPLEMENTATION_PLAN.md).
 
 ## Kiến trúc và luồng dữ liệu
 
@@ -21,6 +29,11 @@ Replay payloads ─► PostgreSQL silver.listings
                  └── warehouse transform ► gold.rental_room
 
 silver.rental_room ── export ──► data/final/rental_room.csv
+
+gold.rental_room (Supabase/PostgreSQL)
+   └──► RentIQ frontend (Vercel)
+          ├── Dashboard phân tích thị trường
+          └── Dự đoán giá thuê
 ```
 
 Chạy `python main.py --step all` theo thứ tự: **scrape → replay/merge → geocode → spatial → flood → text → Gold → export CSV**. Payload nguồn được lưu thành JSONL bất biến trên R2; PostgreSQL lưu index/ledger Bronze cùng các lớp Silver/Gold. Merge replay toàn bộ payload đã index, nên có thể áp dụng parser mới lên dữ liệu Bronze đã lưu. Tại bước merge, tin trùng được nhận diện chỉ bằng `body` sau khi gộp khoảng trắng thừa và chuyển về chữ thường Unicode; body rỗng được giữ lại và nếu trùng thì giữ bản ghi đầu tiên.
@@ -96,7 +109,7 @@ python main.py --step export
 
 ### Tự động cào hằng ngày bằng GitHub Actions
 
-Workflow `.github/workflows/daily-scrape-r2.yml` chạy riêng `python main.py --step scrape` mỗi ngày lúc 02:00 giờ Việt Nam (19:00 UTC ngày trước đó). Có thể chạy thử thủ công tại **Actions → Daily scrape to R2 → Run workflow**.
+Workflow `.github/workflows/daily-scrape-r2.yml` chạy riêng `python main.py --step scrape` mỗi ngày lúc 02:17 giờ Việt Nam (19:17 UTC ngày trước đó). Có thể chạy thử thủ công tại **Actions → Daily scrape to R2 → Run workflow**.
 
 Trước khi chạy, vào **Settings → Secrets and variables → Actions** và thêm các repository secrets:
 
@@ -130,7 +143,7 @@ Median được tính chỉ từ các dòng trong cùng nhóm có `size_m2 > 0`;
 python main.py --help
 ```
 
-Mặc định, flood step dùng `notebooks/danang_flood_2022.geojson` và `notebooks/danang_flood_2025.geojson`. Có thể chỉ định file khác:
+Flood step cần hai file GeoJSON đầu vào. Mặc định, chương trình tìm `notebooks/danang_flood_2022.geojson` và `notebooks/danang_flood_2025.geojson`; các file này bị `.gitignore` loại khỏi Git, nên cần tự cung cấp trên máy chạy hoặc truyền đường dẫn khác:
 
 ```powershell
 python main.py --step flood `
@@ -164,7 +177,7 @@ src/warehouse/          Transform và nạp Gold
 scripts/init_db.py      Áp dụng migration PostgreSQL
 sql/postgres/           Migration có version
 tests/                  Unit và contract tests
-notebooks/              Notebook phân tích và GeoJSON flood đầu vào
+notebooks/              Notebook; GeoJSON flood cần cung cấp riêng
 ```
 
-`data/raw/`, `data/processed/`, `data/final/`, `reports/` và `bronze_ops.sql` là dữ liệu/kết quả local bị loại khỏi các commit mới bởi `.gitignore`; Bronze chính thức nằm trên R2. Các GeoJSON flood đầu vào trong `notebooks/` vẫn được giữ trong repository vì pipeline dùng chúng mặc định.
+`data/raw/`, `data/processed/`, `data/final/`, `reports/`, `bronze_ops.sql` và các file GeoJSON bị `.gitignore` loại khỏi Git. Vì vậy, khi clone repo sang môi trường mới, hãy cung cấp GeoJSON nếu chạy bước `flood` hoặc toàn bộ pipeline. Bronze chính thức nằm trên R2.

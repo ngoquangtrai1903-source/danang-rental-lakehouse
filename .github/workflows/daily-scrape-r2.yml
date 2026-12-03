@@ -2,7 +2,7 @@ name: Daily scrape to R2
 
 on:
   schedule:
-    - cron: "0 19 * * *"
+    - cron: "17 19 * * *"
   workflow_dispatch:
 
 permissions:

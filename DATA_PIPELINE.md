@@ -2,6 +2,8 @@
 
 Tài liệu này mô tả workflow đang được thực thi bởi `main.py`. Pipeline dùng Cloudflare R2 cho Bronze và PostgreSQL/PostGIS cho các lớp Ops, Silver, Gold; không dùng SQL Server.
 
+Đây là tài liệu cho pipeline ETL dạng CLI của **RentIQ**. Website RentIQ được triển khai riêng tại [frontend-rental-analysis.vercel.app](https://frontend-rental-analysis.vercel.app/), đọc dữ liệu Gold trên Supabase/PostgreSQL và cung cấp dashboard tương tác, Dynamic Query Engine ở front-end cùng chức năng dự đoán giá thuê. Repository ETL này không chứa mã nguồn website hoặc bước huấn luyện model. Gold là current-state nên không thể dùng riêng nó để tái dựng lịch sử biến động giá.
+
 ## Sơ đồ pipeline
 
 ```text
@@ -46,7 +48,7 @@ Toàn bộ các bước chạy theo thứ tự nêu trên khi gọi `all`. Parse
 ## Thiết lập lần đầu
 
 1. Cài Python và dependencies theo phần [Cài đặt trong README](./README.md#cài-đặt).
-2. Tạo PostgreSQL database, bật PostGIS và cấu hình `POSTGRES_DSN` trong `.env`.
+2. Tạo PostgreSQL database (local hoặc hosted), bật PostGIS và cấu hình `POSTGRES_DSN` trong `.env`.
 3. Tạo bucket R2, điền endpoint/bucket/access key/secret key vào `.env`.
 4. Áp dụng migrations:
 
@@ -73,6 +75,7 @@ python main.py --step all --skip-scrape
 Chạy một bước riêng:
 
 ```powershell
+python main.py --step scrape
 python main.py --step merge
 python main.py --step geocode
 python main.py --step spatial
@@ -85,6 +88,10 @@ python main.py --step export
 ```
 
 Các giá trị `--step` hợp lệ là `all`, `scrape`, `merge`, `geocode`, `spatial`, `flood`, `text`, `warehouse`, `export`. `--help` in ra danh sách và tuỳ chọn đầy đủ.
+
+### Cào tự động bằng GitHub Actions
+
+Workflow [`.github/workflows/daily-scrape-r2.yml`](./.github/workflows/daily-scrape-r2.yml) chỉ chạy bước scrape, hằng ngày lúc 02:17 giờ Việt Nam (19:17 UTC ngày trước đó), đồng thời hỗ trợ chạy thủ công. Cần cấu hình GitHub Actions secrets `POSTGRES_DSN`, `R2_ENDPOINT_URL`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID` và `R2_SECRET_ACCESS_KEY`. Runner của GitHub phải kết nối được tới PostgreSQL và R2; lịch có thể bắt đầu trễ hơn giờ đã đặt. Xem [README.md](./README.md#tự-động-cào-hằng-ngày-bằng-github-actions) để biết cách thiết lập.
 
 Lưu ý về chạy riêng:
 
@@ -100,7 +107,7 @@ Lưu ý về chạy riêng:
 
 ## Dữ liệu flood
 
-Mặc định pipeline đọc:
+Flood step cần hai file đầu vào sau; các file GeoJSON này không được commit do `.gitignore` loại chúng:
 
 - `notebooks/danang_flood_2022.geojson`
 - `notebooks/danang_flood_2025.geojson`
@@ -119,7 +126,7 @@ python main.py --step flood `
 - Nếu GeoJSON có cả polygon khô (`is_flood=0`) và ngập, điểm ngoài vùng polygon được giữ `NULL` vì không có thông tin bao phủ.
 - Tọa độ thiếu/không hữu hạn cho trạng thái `NULL`. Polygon không hợp lệ được thử sửa bằng Shapely; nếu không thể khôi phục polygon hợp lệ, bước flood dừng với lỗi.
 
-GeoJSON đầu vào là file nguồn cần thiết và không nên loại khỏi repository nếu vẫn dùng đường dẫn mặc định.
+Khi clone repo hoặc chạy trên GitHub Actions, cần cung cấp các file tại đường dẫn mặc định hoặc truyền đường dẫn khác bằng hai tùy chọn CLI. Workflow cào hằng ngày hiện tại không chạy bước flood.
 
 ## Lưu ý dữ liệu và Git
 
@@ -128,5 +135,6 @@ GeoJSON đầu vào là file nguồn cần thiết và không nên loại khỏi
 - Gold chỉ giữ tọa độ trong bbox Đà Nẵng `[107.3000, 15.9167, 108.3333, 16.2333]` (thứ tự `[min_lon, min_lat, max_lon, max_lat]`), bao gồm điểm nằm trên biên; giá `Phòng trọ` không vượt quá 10 triệu.
 - Gold chỉ giữ tin có `size_m2 < 120`; tin đúng 120 m² hoặc lớn hơn bị loại sau bước imputation.
 - `rooms` được chuẩn hóa trước; “Không xác định” của căn hộ được điền bằng mode số phòng căn hộ hợp lệ trong tập còn lại sau các bộ lọc trước đó, nhưng trước giới hạn 3 phòng (nếu mode hòa, chọn giá trị nhỏ hơn). Sau đó chỉ giữ số phòng không vượt quá 3. Phòng trọ được chuẩn hóa thành `1`; nếu không có mode hợp lệ thì rooms chưa xác định bị loại.
-- Các thư mục `data/raw/`, `data/processed/`, `data/final/` và `reports/` chứa dữ liệu/đầu ra local và được `.gitignore` loại khỏi các file mới.
+- Các thư mục `data/raw/`, `data/processed/`, `data/final/` và `reports/` chứa dữ liệu/đầu ra local và được `.gitignore` loại khỏi Git.
+- GeoJSON là đầu vào cần thiết cho bước `flood`, nhưng hiện bị `.gitignore` loại khỏi Git; cần cung cấp chúng riêng trên từng môi trường chạy.
 - `.gitignore` không tự bỏ các file đã được Git theo dõi. Trước khi push, kiểm tra `git status --short`; nếu muốn bỏ dữ liệu/artifact cũ khỏi commit, cần chủ động bỏ tracking bằng `git rm --cached` sau khi rà soát thay đổi sẽ được stage. Lệnh này giữ bản local nhưng tạo thay đổi trong Git index.

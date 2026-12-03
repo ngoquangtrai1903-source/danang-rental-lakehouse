@@ -1,6 +1,6 @@
 # Tài liệu lưu trữ: Kế hoạch Data Lake → Data Warehouse (SQL Server)
 
-> **Tài liệu lịch sử, không dùng làm hướng dẫn vận hành.** Nội dung bên dưới mô tả phương án SQL Server trước migration và một số đề xuất chưa triển khai. Kiến trúc runtime hiện tại cùng hướng dẫn thiết lập/vận hành nằm trong [README.md](./README.md), [DATA_PIPELINE.md](./DATA_PIPELINE.md) và hồ sơ [MIGRATION_PLAN_R2_POSTGRES.md](./MIGRATION_PLAN_R2_POSTGRES.md). Không dùng các cấu hình SQL Server trong tài liệu này cho pipeline hiện tại.
+> **Tài liệu lịch sử, không dùng làm hướng dẫn vận hành.** Nội dung bên dưới mô tả phương án SQL Server trước migration và một số đề xuất chưa triển khai. Kiến trúc runtime hiện tại, pipeline ETL và website RentIQ được mô tả trong [README.md](./README.md), [DATA_PIPELINE.md](./DATA_PIPELINE.md) và hồ sơ [MIGRATION_PLAN_R2_POSTGRES.md](./MIGRATION_PLAN_R2_POSTGRES.md). Không dùng các cấu hình SQL Server trong tài liệu này cho pipeline hiện tại.
 
 ## 1. Mục tiêu ban đầu (trước migration)
 
@@ -15,22 +15,22 @@ Kế hoạch này định hướng triển khai bằng Python và SQL Server, ch
 
 ## 2. Đánh giá tại thời điểm lập kế hoạch (đã lỗi thời)
 
-### Những gì project đang có
+### Những gì repository có tại thời điểm lập kế hoạch
 
-- SQL Server database `RentalDaNang` hiện chứa các schema `raw`, `processed`, `final`; theo ranh giới kiến trúc của dự án, đây là database của Data Lake.
+- Tại thời điểm lập kế hoạch, SQL Server database `RentalDaNang` chứa các schema `raw`, `processed`, `final`; đây là database của Data Lake trong kiến trúc cũ.
 - Có thể diễn giải các lớp hiện có như sau:
   - `raw.listings`: dữ liệu scrape ban đầu, gần với Bronze.
   - `processed.merged`, `processed.geocoded`, `processed.spatial`: dữ liệu đã chuẩn hóa/enrich, gần với Silver.
   - `final.rental_room`: lớp cuối đã enrich của Lake, phục vụ dataset ML/export và làm nguồn đầu vào cho Warehouse; đây không phải bảng Warehouse.
 - Pipeline Python ghi `final.rental_room`; module export đọc bảng này và tạo `data/final/rental_room.csv`. Bảng và CSV đều thuộc đầu ra Data Lake, không phải Data Warehouse.
-- `final.rental_room` hiện vẫn nằm trong cùng database `RentalDaNang`; chưa có database hoặc mô hình Warehouse riêng.
-- Các bảng processed/final được dựng lại theo đợt; raw là lớp tích lũy. Vì vậy project hiện chưa có warehouse history hay pipeline đồng bộ sang database thứ hai.
+- `final.rental_room` khi đó vẫn nằm trong cùng database `RentalDaNang`; chưa có database hoặc mô hình Warehouse riêng.
+- Các bảng processed/final khi đó được dựng lại theo đợt; raw là lớp tích lũy. Project chưa có warehouse history hay pipeline đồng bộ sang database thứ hai.
 
-### Nhận định kiến trúc
+### Nhận định kiến trúc tại thời điểm lập kế hoạch
 
-Thiết kế hiện tại là **nền tảng dữ liệu phân lớp trên SQL Server** (lake-style/lakehouse đơn giản), chưa phải Data Lake theo nghĩa phổ biến là lưu object/file dữ liệu thô với metadata/catalog độc lập. Với quy mô dự án hiện tại, SQL Server là điểm bắt đầu phù hợp; nên dùng thuật ngữ “Lake database” trong tài liệu để tránh nhầm rằng đây đã là một object-storage data lake.
+Thiết kế khi đó là **nền tảng dữ liệu phân lớp trên SQL Server** (lake-style/lakehouse đơn giản), chưa phải Data Lake theo nghĩa phổ biến là lưu object/file dữ liệu thô với metadata/catalog độc lập. Các nhận định này chỉ mô tả kiến trúc trước migration, không phải runtime hiện tại.
 
-Không nên chuyển bảng `final.rental_room` hiện tại thành warehouse chỉ bằng cách sao chép nguyên bảng. Bảng này đang tối ưu như một dataset phẳng phục vụ ML. Warehouse cần mô hình và hợp đồng dữ liệu riêng, không nên phụ thuộc trực tiếp vào chi tiết nội bộ của pipeline scrape.
+Không nên chuyển bảng `final.rental_room` tại thời điểm đó thành warehouse chỉ bằng cách sao chép nguyên bảng. Bảng này được tối ưu như một dataset phẳng phục vụ ML. Warehouse cần mô hình và hợp đồng dữ liệu riêng, không nên phụ thuộc trực tiếp vào chi tiết nội bộ của pipeline scrape.
 
 ## 3. Kiến trúc đích đề xuất thời điểm đó
 
@@ -100,7 +100,7 @@ data/
 
 ## 4. Warehouse model đề xuất
 
-### Mức hiện tại: curated current-state table
+### Thiết kế v1 được đề xuất tại thời điểm đó: curated current-state table
 
 Warehouse không nhận `final.rental_room` như một bảng đã là Warehouse. Loader đọc Lake final, kiểm tra contract/chất lượng, bỏ trường văn bản/định danh không cần cho đích, lọc giá/diện tích không hợp lệ theo quy tắc đã chốt, rồi nạp current-state vào `dw.rental_room_current` ở database riêng. Theo thiết kế ban đầu, bảng v1 dùng grain một dòng mỗi `(source, list_id)` và các thuộc tính phân tích trong một bảng phẳng để đáp ứng phạm vi yêu cầu. Nạp lại là full refresh nguyên tử; không lưu lịch sử giá. Pipeline hiện tại khử tin trùng ở bước merge chỉ theo `body` sau khi gộp khoảng trắng và chuyển về chữ thường Unicode; warehouse transform không khử trùng lặp.
 
@@ -258,4 +258,4 @@ ETL phải idempotent: chạy lại cùng batch không tạo duplicate và khôn
 6. Thêm orchestration sau pipeline Lake, nhưng giữ lệnh warehouse độc lập để chạy lại.
 7. Chỉ triển khai incremental/history sau khi xác nhận cách ghi nhận thay đổi upstream.
 
-**Khuyến nghị tổng thể:** giữ SQL Server Lake hiện tại ổn định; dùng `src/warehouse/` làm ranh giới code rõ ràng và database `RentalDaNangWarehouse` làm ranh giới lưu trữ. Bản triển khai hiện tại là current-state table phẳng có lọc, kiểm tra khóa và transactional replacement; bổ sung staging/audit/star schema khi nhu cầu BI tăng. Không xây historical price fact cho đến khi có cơ chế snapshot đáng tin cậy.
+**Khuyến nghị tại thời điểm lập kế hoạch:** giữ SQL Server Lake ổn định; dùng `src/warehouse/` làm ranh giới code và database `RentalDaNangWarehouse` làm ranh giới lưu trữ. Đây là phương án cũ, không phải kiến trúc runtime hiện tại. Hiện tại Bronze nằm trên R2, Ops/Silver/Gold nằm trên PostgreSQL/PostGIS; xem [MIGRATION_PLAN_R2_POSTGRES.md](./MIGRATION_PLAN_R2_POSTGRES.md) và hướng dẫn hiện hành trong [README.md](./README.md). Đề xuất không xây historical price fact nếu chưa có cơ chế snapshot đáng tin cậy vẫn là nguyên tắc cần xem xét khi thiết kế lịch sử dữ liệu.

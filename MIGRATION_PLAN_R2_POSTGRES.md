@@ -4,11 +4,11 @@
 
 ## 1. Mục tiêu và phạm vi
 
-Thay thế cách lưu trữ hiện tại trên SQL Server bằng kiến trúc tách riêng:
+Mục tiêu migration là thay cách lưu trữ SQL Server trước đây bằng kiến trúc tách riêng:
 
 - **Bronze:** payload gốc bất biến trên Cloudflare R2, lưu theo JSON Lines và Hive-style object key.
 - **Silver:** dữ liệu đã parse, chuẩn hoá, geocode và bổ sung đặc trưng không gian trên PostgreSQL + PostGIS.
-- **Gold:** dữ liệu curated, ổn định cho FastAPI và huấn luyện/đánh giá mô hình AI trên PostgreSQL.
+- **Gold:** dữ liệu curated current-state trên Supabase/PostgreSQL, được website RentIQ dùng cho dashboard phân tích và chức năng dự đoán giá thuê. Website được triển khai riêng; repository này tập trung vào pipeline ETL và không chứa mã nguồn giao diện hoặc bước huấn luyện model.
 
 Phạm vi kế hoạch là chuyển lưu trữ và tổ chức code. Không chủ trương viết lại thuật toán parser, bộ lọc tin, logic text hiện có hoặc quy tắc nghiệp vụ trong một lần di trú. Các xử lý đang chạy được giữ lại, bọc bằng các adapter đọc/ghi mới và chỉ thay đổi khi có kiểm thử, duyệt riêng.
 
@@ -62,16 +62,18 @@ ETL đọc batch đã publish
     └── dựng Gold theo hợp đồng tiêu thụ
              │
              ▼
-PostgreSQL local + PostGIS
+PostgreSQL + PostGIS
     ├── ops: batch, ledger chống trùng, trạng thái ETL
     ├── silver: dữ liệu parse/chuẩn hoá/enrich
-    └── gold: bảng/view phục vụ API và AI
+    └── gold: dữ liệu current-state phục vụ RentIQ
              │
-             ├── FastAPI (read-only với Gold)
-             └── model training / offline features
+             ├── RentIQ frontend (Vercel): dashboard + Dynamic Query Engine
+             └── Chức năng dự đoán giá thuê trên website
 ```
 
-R2 lưu object/file, không phải cơ sở dữ liệu bảng. PostgreSQL là nơi truy vấn dữ liệu quan hệ và địa lý. Schema `ops` chỉ chứa metadata điều phối, lineage và khóa ingest; payload đầy đủ vẫn chỉ nằm trong R2.
+R2 lưu object/file, không phải cơ sở dữ liệu bảng. Supabase cung cấp PostgreSQL để truy vấn dữ liệu quan hệ và địa lý. Schema `ops` chỉ chứa metadata điều phối, lineage và khóa ingest; payload đầy đủ vẫn chỉ nằm trong R2.
+
+Website RentIQ đang được triển khai riêng tại [frontend-rental-analysis.vercel.app](https://frontend-rental-analysis.vercel.app/). Repository hiện tại cung cấp pipeline ETL và dữ liệu Gold/CSV; website, dashboard và model dự đoán không nằm trong mã nguồn ETL này.
 
 ## 4. Thiết kế Bronze trên R2
 
@@ -302,7 +304,7 @@ tests/
 | Chống trùng | PostgreSQL `ops.bronze_payload_index`, unique `(source, list_id)`; payload không overwrite |
 | Định dạng Bronze | JSON Lines, một record envelope cho mỗi tin; gzip chỉ sau benchmark |
 | Partition | `source` + ingest date + batch ID; không partition theo `list_id` |
-| Silver/Gold | PostgreSQL local + PostGIS, schema tách lớp |
+| Silver/Gold | PostgreSQL + PostGIS, schema tách lớp |
 | GIS | PostGIS geography; output khoảng cách giữ contract km hiện tại |
 | Parser | Tái sử dụng parser; không thay thuật toán trong migration |
 | Orchestration | CLI hiện có trước; chưa cần Spark/Airflow cho quy mô hiện tại |
@@ -336,9 +338,10 @@ tests/
 ## 14. Cách vận hành phiên bản đã triển khai
 
 1. Cài dependencies từ `requirements.txt`.
-2. Sao chép `.env.example` thành `.env`, rồi điền `POSTGRES_DSN`, `R2_ENDPOINT_URL`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID` và `R2_SECRET_ACCESS_KEY` local. Không gửi secret qua chat hoặc commit file `.env`.
-3. Cài PostgreSQL/PostGIS local, sau đó chạy `python scripts/init_db.py` để áp dụng migrations nếu database chưa được khởi tạo.
-4. Chạy `python main.py --step all`; `--skip-scrape` bỏ bước crawl nhưng vẫn replay toàn bộ Bronze payload từ R2.
+2. Sao chép `.env.example` thành `.env`, rồi cấu hình PostgreSQL/PostGIS và R2. `R2_REGION` mặc định là `auto`. Không gửi secret qua chat hoặc commit file `.env`.
+3. Đảm bảo database PostgreSQL có PostGIS và kết nối được từ môi trường chạy; chạy `python scripts/init_db.py` để áp dụng migrations nếu cần.
+4. Chạy `python main.py --step all`; `--skip-scrape` bỏ crawl nhưng vẫn replay toàn bộ Bronze payload từ R2. Cách cài đặt và các lệnh theo từng bước được duy trì trong [README.md](./README.md) và [DATA_PIPELINE.md](./DATA_PIPELINE.md).
+5. Repo hiện có GitHub Actions workflow chỉ cào dữ liệu thô lên R2 mỗi ngày lúc 02:17 giờ Việt Nam. Workflow cần GitHub Secrets cho PostgreSQL/R2 và runner phải truy cập được database; xem hướng dẫn trong README.
 
 Không chạy importer SQL Server: dữ liệu đã được migrate và công cụ một lần đã được gỡ khỏi repository.
 
